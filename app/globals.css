@@ -1,0 +1,259 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  /* Grayscale smoothing, same as hemrock.com and nevermodel. macOS's default
+     renders Inter noticeably heavier. */
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+
+  /* Table headers: one style everywhere.
+     ------------------------------------------------------------------
+     The app had three: an ink text-sm row (most hand-built tables), an
+     uppercase eyebrow (deals, journal) and a muted text-xs row (the LP list).
+     Every header cell now reads as a label — muted, text-xs, medium, sentence
+     case — however its <tr> or <thead> is classed. This targets the <th>, so
+     it beats anything the row passes down by inheritance (text-sm, uppercase,
+     ink) and still loses to a utility on the cell itself, which is the opt-out
+     (the statements' period headers keep their ink label that way). The row's
+     tint, borders and padding are untouched. */
+  thead th {
+    @apply text-xs font-medium normal-case tracking-normal text-muted-foreground;
+  }
+
+  /* Native <select> arrows.
+     ------------------------------------------------------------------
+     Chrome and Safari paint the dropdown arrow at a FIXED inset from the
+     element's border, not from its padding box. So `px-3` sets the label's
+     12px gap on the left and does nothing at all on the right, leaving the
+     arrow ~4px off the edge — visibly tighter than every other control, and
+     unfixable by adding padding, which only pushes the label further left.
+
+     There are 86 native selects across 45 files here (`px-2` on 42 of them,
+     `px-3` on 24). Fixing them one at a time means 86 wrappers and 86 chevrons,
+     so this normalises them centrally instead: suppress the UA arrow, draw our
+     own at the same 8px inset `components/accounting-vehicle.tsx` already uses
+     for the one select that was done by hand.
+
+     Specificity, not source order, is what makes the padding stick: this
+     selector is (0,3,1) and beats a `.px-2` utility at (0,1,0), even though the
+     utilities are emitted later in the file. That is deliberate — the reserved
+     right padding has to survive whatever padding the call site asked for, or
+     the label runs under the chevron.
+
+     `.appearance-none` is the opt-out: a select that draws its own chevron
+     carries that class already, and excluding it is what stops accounting-vehicle
+     from rendering two. `[multiple]` and `[size]` render as list boxes with no
+     arrow to replace.
+
+     The chevron is a data URI, so it cannot inherit currentColor and the two
+     colours below are literals: --muted-foreground resolved per theme
+     (40 5% 42% light, 40 5% 64% dark). That is safe for white-labelling only
+     because themeCssVars() repoints --primary/--brand/--ring, the fonts and the
+     radii, and never the neutrals — so a fund theme cannot move this out from
+     under the chevron. If --muted-foreground itself changes, change these too. */
+  select:not([multiple]):not([size]):not(.appearance-none) {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 1.75rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23716D66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    background-size: 0.875rem 0.875rem;
+  }
+  .dark select:not([multiple]):not([size]):not(.appearance-none) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A2A6AE' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  :root {
+    /* Font stacks. --font-sans is Inter (the Hemrock brand guide's UI face, and
+       what hemrock.com ships); the per-fund theme may override it to opt into a
+       different loaded webfont (FONT_OPTIONS in lib/theme.ts). The public
+       marketing page sets both variables itself from site_content.font — Inter
+       by default — on its own wrapper (app/(public)/layout.tsx), so that choice
+       never reaches the app.
+
+       --font-display defaults to Inter too, so the app ships with no serif. It
+       stays a SEPARATE axis on purpose: every heading that should change when a
+       display face is chosen already carries `font-display`, so picking a serif
+       in DISPLAY_FONT_OPTIONS repoints all of them at once — marketing hero,
+       report covers, letter mastheads, statement headers, PDFs. Kept out of
+       FONT_OPTIONS because that list drives --font-sans, the body font, where a
+       serif would land on every dense financial table. See DESIGN.md. */
+    --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --font-display: var(--font-inter), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --font-serif: ui-serif, Georgia, Cambria, serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    /* Neutrals. Warm-tinted rather than pure greyscale — paper is #fdfdfc, not
+       #ffffff, and ink is #1c1a17, not #0a0a0a. Sub-1% chroma: the cast reads as
+       considered rather than coloured, and it is what separates the reference
+       sites (archstone.app #fafaf9, hanoverpark.com #f8fcfc) from a default
+       shadcn install. --card stays pure white so cards lift off the paper
+       without needing a border. */
+    --background: 40 20% 99%;
+    --foreground: 40 8% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 40 8% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 40 8% 10%;
+    /* Actions. --primary is the *deployment's* action colour and stays neutral
+       by default; the per-fund theme overrides it (a fund's buttons should be
+       the fund's colour, not Hemrock's). */
+    --primary: 40 8% 10%;
+    --primary-foreground: 40 20% 99%;
+    --secondary: 40 12% 96%;
+    --secondary-foreground: 40 8% 10%;
+    --muted: 40 12% 96%;
+    --muted-foreground: 40 5% 42%;
+    /* --accent here is shadcn's *subtle hover surface*, not the brand accent.
+       The brand accent is --brand / --brand-* below. Renaming this would touch
+       every hover:bg-accent in the app, so it keeps its original meaning. */
+    --accent: 40 12% 96%;
+    --accent-foreground: 40 8% 10%;
+    --border: 40 10% 86%;
+    --input: 40 10% 86%;
+    --ring: 40 8% 10%;
+
+    /* Brand accent — yellow, the same highlighter as hemrock.com (content) and
+       nevermodel-site: #fcd535 fill, #fde68a in dark, ink text on both. Switched
+       from evergreen in Sept 2026. Hue 48, eleven stops on the lightness curve the
+       evergreen ramp used, with saturation hand-tuned (RAMP_STOPS would grey a
+       yellow out), so these are NOT rampFor() output. A fund that picks an accent
+       still gets its ramp regenerated by themeCssVars().
+
+       - The fill (--brand) is not text-safe on paper (1.4:1). It only ever sits
+         under ink: bg-brand text-brand-foreground, 12.4:1.
+       - 700 is the text stop on paper (5.27:1); 400 is the dark-mode pair
+         (12.45:1). 700 on the dark surface is 3.47:1 and fails, so accent text
+         is still written text-brand-700 dark:text-brand-400.
+       - 50/100 are tinted surfaces and 200 their borders.
+
+       Yellow is not amber: --warning (hue 32) stays its own token. */
+    --brand-50: 48 100% 97%;
+    --brand-100: 48 96% 93%;
+    --brand-200: 48 92% 85%;
+    --brand-300: 48 94% 72%;
+    --brand-400: 48 96% 56%;
+    --brand-500: 48 90% 44%;
+    --brand-600: 48 88% 35%;
+    --brand-700: 48 86% 27%;
+    --brand-800: 48 80% 21%;
+    --brand-900: 48 70% 16%;
+    --brand-950: 48 60% 10%;
+    --brand: 49 97% 60%;
+    --brand-foreground: 40 8% 10%;
+
+    /* Status. These are what the ~996 raw Tailwind palette classes across the app
+       migrate onto — amber is a warning, not a brand colour. Each is verified for
+       text-on-paper AND as a fill with white text (both >= 4.5:1). */
+    --success: 152 60% 30%;
+    --success-foreground: 0 0% 100%;
+    --success-subtle: 152 45% 95%;
+    --warning: 32 80% 36%;
+    --warning-foreground: 0 0% 100%;
+    --warning-subtle: 40 85% 94%;
+    --info: 212 70% 40%;
+    --info-foreground: 0 0% 100%;
+    --info-subtle: 212 70% 95%;
+    --destructive: 0 68% 44%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-subtle: 0 75% 96%;
+
+    /* Categorical palette — identity, not status. Eight hues in a FIXED order:
+       slot N is always the same colour, never cycled and never reassigned when a
+       filter changes the series count.
+       Validated with the dataviz skill's checker against this app's surfaces
+       (light #ffffff card, dark #262422), not chosen by eye:
+         - 8 slots pass every check on the ADJACENT pairlist (stacks, bars,
+           chips) in both modes.
+         - For ALL-PAIRS forms (pie, scatter — where any two marks sit side by
+           side) the ceiling is FOUR, and only two subsets clear it in both
+           modes. Slots 1,4,5,6 is the one used; past that, fold to "Other".
+       Three light slots sit under 3:1 on white, so anything using them carries a
+       visible label — which is why category chips are neutral with a coloured
+       dot rather than coloured fills behind text. */
+    --cat-1: 213 67.7% 50.2%;
+    --cat-2: 17 82.1% 56.3%;
+    --cat-3: 159 73.3% 39.6%;
+    --cat-4: 41 100% 46.5%;
+    --cat-5: 337 70.3% 69.6%;
+    --cat-6: 120 100% 25.7%;
+    --cat-7: 249 48.4% 44.1%;
+    --cat-8: 0 73.5% 58.6%;
+
+    /* Chart slots are the categorical palette. Kept as their own names because
+       fund-detail-view and metric-chart already reference them. */
+    --chart-1: var(--cat-1);
+    --chart-2: var(--cat-2);
+    --chart-3: var(--cat-3);
+    --chart-4: var(--cat-4);
+    --chart-5: var(--cat-5);
+
+    /* Radius. Controls are 0.25rem and cards 0.5rem, matching hemrock.com. The
+       per-fund theme overrides --radius and derives --radius-card from it. */
+    --radius: 0.25rem;
+    --radius-card: 0.5rem;
+
+    /* Motion. */
+    --ease-out: cubic-bezier(0.2, 0.6, 0.2, 1);
+    --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .dark {
+    /* Dark neutrals match hemrock.com and nevermodel-site: paper #121316, ink
+       #f2f2f4, muted #a2a6ae, rule #26282d. Cool and near-black, where light
+       mode stays warm. */
+    --background: 225 10% 8%;
+    --foreground: 240 8% 95%;
+    --card: 225 9% 10%;
+    --card-foreground: 240 8% 95%;
+    --popover: 225 9% 10%;
+    --popover-foreground: 240 8% 95%;
+    --primary: 240 8% 95%;
+    --primary-foreground: 225 10% 8%;
+    --secondary: 223 8% 14%;
+    --secondary-foreground: 240 8% 95%;
+    --muted: 223 8% 14%;
+    --muted-foreground: 220 7% 66%;
+    --accent: 223 8% 14%;
+    --accent-foreground: 240 8% 95%;
+    --border: 223 8% 16%;
+    --input: 223 8% 16%;
+    --ring: 240 8% 95%;
+
+    /* The ramp is not re-declared in dark mode — the stops are absolute. What
+       changes is the fill (the softer #fde68a, still under ink), 400 for accent
+       text where light mode uses 700, and 900/950 for tinted surfaces. */
+    --brand: 48 96% 77%;
+    --brand-foreground: 225 10% 8%;
+
+    --success: 152 45% 60%;
+    --success-foreground: 225 10% 8%;
+    --success-subtle: 152 30% 16%;
+    --warning: 32 75% 62%;
+    --warning-foreground: 225 10% 8%;
+    --warning-subtle: 32 40% 16%;
+    --info: 212 65% 66%;
+    --info-foreground: 225 10% 8%;
+    --info-subtle: 212 40% 18%;
+    --destructive: 0 70% 66%;
+    --destructive-foreground: 225 10% 8%;
+    --destructive-subtle: 0 40% 18%;
+
+    /* The same eight hues re-stepped for the dark surface — a selected dark
+       palette, not an automatic flip. All eight clear 3:1 on #262422. */
+    --cat-1: 213 76.8% 56.1%;
+    --cat-2: 17 70.2% 50%;
+    --cat-3: 159 72.7% 35.9%;
+    --cat-4: 40 100% 39.4%;
+    --cat-5: 338 61.1% 57.6%;
+    --cat-6: 120 100% 25.7%;
+    --cat-7: 247 69.4% 71.8%;
+    --cat-8: 0 71.8% 65.3%;
+  }
+}

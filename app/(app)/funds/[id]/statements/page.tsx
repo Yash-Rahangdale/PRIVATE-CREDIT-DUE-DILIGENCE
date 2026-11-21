@@ -1,0 +1,23 @@
+import type { Metadata } from 'next'
+import { requireVehicleAccess } from '../../guard'
+import { FundSubpageChrome } from '@/components/fund-subpage-chrome'
+import { StatementsView } from '../../statements/view'
+
+export const metadata: Metadata = { title: 'Financial statements' }
+
+export default async function StatementsPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
+  const { vehicle, vehicleId } = await requireVehicleAccess(params.id)
+  return (
+    <div className="pt-4 md:pt-8 pb-8 w-full">
+      <FundSubpageChrome
+        title="Financial statements"
+        description="Consolidated operations, cash flows, and changes in partners capital"
+        vehicle={vehicle}
+        vehicleId={vehicleId}
+      >
+        <StatementsView />
+      </FundSubpageChrome>
+    </div>
+  )
+}

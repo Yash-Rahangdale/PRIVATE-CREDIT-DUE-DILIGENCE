@@ -1,0 +1,54 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+// accounting domain (lib/access/route-domains.ts).
+import { assertReadAccess, assertWriteAccess } from '@/lib/api-helpers'
+import { resolveGroupOr400 } from '@/lib/accounting/http-vehicle'
+import { vehicleIdByName } from '@/lib/accounting/vehicle-id'
+import { saveQbMappings, QbImportError } from '@/lib/accounting/quickbooks/import-journal'
+
+// The saved QuickBooks → chart mapping for one vehicle.
+export async function GET(req: NextRequest) {
+  const supabase = await createClient()
+  const admin = createAdminClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const gate = await assertReadAccess(admin, user.id)
+  if (gate instanceof NextResponse) return gate
+
+  const group = await resolveGroupOr400(admin, gate, req.nextUrl.searchParams.get('group'))
+  if (group instanceof NextResponse) return group
+  const vehicleId = await vehicleIdByName(admin, gate.fundId, group)
+
+  const { data } = await (admin as any).from('qb_account_mappings')
+    .select('qb_account, account_code, excluded, tax_book, note')
+    .eq('fund_id', gate.fundId).eq('vehicle_id', vehicleId).eq('source', 'quickbooks')
+    .order('qb_account')
+  return NextResponse.json({ mappings: data ?? [] })
+}
+
+// PUT — { group?, rows: [{ qbAccount, accountCode, excluded?, taxBook?, note? }] }
+//   taxBook: transactions touching this account import into the tax book (book-routing.ts).
+export async function PUT(req: NextRequest) {
+  const supabase = await createClient()
+  const admin = createAdminClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const gate = await assertWriteAccess(admin, user.id)
+  if (gate instanceof NextResponse) return gate
+
+  const body = await req.json().catch(() => ({}))
+  if (!Array.isArray(body?.rows)) {
+    return NextResponse.json({ error: 'rows[] is required' }, { status: 400 })
+  }
+
+  const group = await resolveGroupOr400(admin, gate, body?.group ?? null)
+  if (group instanceof NextResponse) return group
+
+  try {
+    return NextResponse.json(await saveQbMappings(admin, gate.fundId, group, body.rows))
+  } catch (e) {
+    const status = e instanceof QbImportError ? e.status : 500
+    return NextResponse.json({ error: (e as Error).message }, { status })
+  }
+}

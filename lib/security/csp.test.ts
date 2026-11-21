@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import { buildReportOnlyCsp, generateNonce, nonceRenderGap } from './csp'
+
+/**
+ * The strict policy, shipped report-only. These pin what makes it strict and what is deliberately
+ * left loose, so a later edit cannot quietly re-admit `'unsafe-inline'` to script-src, or quietly
+ * remove `'unsafe-inline'` from style-src and drown the report in React style attributes.
+ */
+
+const directive = (csp: string, name: string) =>
+  csp.split(';').map(d => d.trim()).find(d => d.startsWith(`${name} `) || d === name) ?? ''
+
+describe('the nonce', () => {
+  it('is 128 bits of base64 that Next’s nonce regex accepts', () => {
+    const nonce = generateNonce()
+    expect(Buffer.from(nonce, 'base64')).toHaveLength(16)
+    expect(nonce).toMatch(/^[A-Za-z0-9+/_-]+={0,2}$/)
+  })
+
+  it('differs every time — a reused nonce is no nonce', () => {
+    const seen = new Set(Array.from({ length: 50 }, generateNonce))
+    expect(seen.size).toBe(50)
+  })
+})
+
+describe('script-src', () => {
+  const csp = buildReportOnlyCsp('abc123')
+  const script = directive(csp, 'script-src')
+
+  it('carries the nonce and strict-dynamic, and NOT unsafe-inline', () => {
+    expect(script).toContain("'nonce-abc123'")
+    expect(script).toContain("'strict-dynamic'")
+    expect(script).not.toContain("'unsafe-inline'")
+  })
+
+  it('leaves unsafe-eval out in production, admitting it in development only for React Refresh', () => {
+    // Report-only is how we learn whether anything in production needs it.
+    expect(script).not.toContain("'unsafe-eval'")
+    expect(directive(buildReportOnlyCsp('n', { development: true }), 'script-src')).toContain("'unsafe-eval'")
+  })
+
+  it('names the same third parties the enforcing policy does, so a report is a new fact', () => {
+    for (const host of ['cdn.usefathom.com', 'googletagmanager.com', 'google-analytics.com']) {
+      expect(script).toContain(host)
+    }
+  })
+})
+
+describe('what is deliberately not strict', () => {
+  const csp = buildReportOnlyCsp('n')
+
+  it('keeps unsafe-inline on style-src — React style attributes would otherwise flood the report', () => {
+    expect(directive(csp, 'style-src')).toContain("'unsafe-inline'")
+  })
+})
+
+describe('the rest of the policy', () => {
+  const csp = buildReportOnlyCsp('n')
+
+  it('reports to the collection endpoint', () => {
+    expect(directive(csp, 'report-uri')).toBe('report-uri /api/csp-report')
+  })
+
+  it('adds the two cheap directives the enforcing policy lacks', () => {
+    expect(directive(csp, 'frame-ancestors')).toBe("frame-ancestors 'none'")
+    expect(directive(csp, 'form-action')).toBe("form-action 'self'")
+  })
+
+  it('keeps the protections the enforcing policy already had', () => {
+    expect(directive(csp, 'object-src')).toBe("object-src 'none'")
+    expect(directive(csp, 'base-uri')).toBe("base-uri 'self'")
+  })
+
+  it('does not quote the nonce into any directive other than script-src', () => {
+    const others = csp.split(';').filter(d => !d.trim().startsWith('script-src'))
+    expect(others.join(';')).not.toContain('nonce-')
+  })
+})
+
+describe('nonceRenderGap', () => {
+  const policy = buildReportOnlyCsp('abc123')
+
+  it('is null when Next will find the same nonce the layouts read', () => {
+    expect(nonceRenderGap(new Headers({ 'x-nonce': 'abc123', 'content-security-policy': policy }))).toBeNull()
+    expect(nonceRenderGap(new Headers({ 'x-nonce': 'abc123', 'content-security-policy-report-only': policy }))).toBeNull()
+  })
+
+  it('names the header that did not arrive', () => {
+    expect(nonceRenderGap(new Headers())).toBe('x-nonce missing')
+    expect(nonceRenderGap(new Headers({ 'x-nonce': 'abc123' }))).toBe('no content-security-policy request header')
+  })
+
+  it('catches a request policy whose nonce is not the one the layouts use', () => {
+    const other = buildReportOnlyCsp('zzz999')
+    expect(nonceRenderGap(new Headers({ 'x-nonce': 'abc123', 'content-security-policy': other })))
+      .toBe('content-security-policy carries a policy with another nonce; report-only did not arrive')
+  })
+
+  it('says when the enforcing policy took the request header’s place', () => {
+    const enforcing = "default-src 'self'; script-src 'self' 'unsafe-inline'"
+    expect(nonceRenderGap(new Headers({
+      'x-nonce': 'abc123',
+      'content-security-policy': enforcing,
+      'content-security-policy-report-only': policy,
+    }))).toBe('content-security-policy carries the enforcing policy (no nonce)')
+  })
+})

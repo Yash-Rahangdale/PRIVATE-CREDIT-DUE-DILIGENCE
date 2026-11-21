@@ -1,0 +1,228 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+/**
+ * Which paths an anonymous visitor may reach.
+ *
+ * The list this pins used to be one long `||` chain of marketing paths. When the marketing site
+ * collapsed to a single page (ab4d9c6), the chain was rewritten as `pathname === '/'` — which was
+ * right for the deleted legal/pricing pages and wrong for `/demo`, a route that still exists and
+ * MUST render to a signed-out visitor, because its auto-sign-in runs client-side in the page. A
+ * middleware redirect means the page never mounts and the demo silently asks for a login instead.
+ */
+
+const getUser = vi.hoisted(() => vi.fn())
+const from = vi.hoisted(() => vi.fn())
+const rpc = vi.hoisted(() => vi.fn())
+// Typed to what Supabase actually returns, not to the null the default case happens
+// to use — the MFA cases below need to hand it a real assurance level.
+type AalResult = { data: { nextLevel: string; currentLevel: string } | null }
+const getAuthenticatorAssuranceLevel = vi.hoisted(() =>
+  vi.fn<() => Promise<AalResult>>(async () => ({ data: null }))
+)
+
+vi.mock('@supabase/ssr', () => ({
+  createServerClient: () => ({
+    auth: { getUser, getClaims: async () => { const { data } = await getUser(); return { data: data?.user ? { claims: { sub: data.user.id, email: data.user.email } } : null, error: null } }, mfa: { getAuthenticatorAssuranceLevel } },
+    from,
+    rpc,
+  }),
+}))
+
+import { proxy as middleware } from '@/proxy'
+
+const req = (pathname: string) =>
+  ({
+    nextUrl: { pathname, search: '', clone: () => new URL(`https://x${pathname}`) },
+    cookies: { getAll: () => [], set: () => {} },
+    method: 'GET',
+    headers: new Headers(),
+  }) as any
+
+/** A redirect to /auth is the signed-out bounce; anything else means the page renders. */
+const redirectedToAuth = (res: Response) =>
+  res.status === 307 && new URL(res.headers.get('location')!).pathname === '/auth'
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  getUser.mockResolvedValue({ data: { user: null } })
+  getAuthenticatorAssuranceLevel.mockResolvedValue({ data: null })
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('middleware — anonymous access to the public surfaces', () => {
+  it('bounces a signed-out visitor off /demo — the public demo is www.hemrock.com/demo now', async () => {
+    // The shared-account sign-in that lived here is retired: the demo is a static widget on the
+    // marketing site with no session at all. Even with the old variables still set, /demo is
+    // an ordinary signed-in path.
+    vi.stubEnv('DEMO_USER_EMAIL', 'demo@example.com')
+    vi.stubEnv('DEMO_USER_PASSWORD', 'demo-password')
+    expect(redirectedToAuth(await middleware(req('/demo')))).toBe(true)
+  })
+
+  it('bounces a signed-out visitor off / — the marketing page lives on www.hemrock.com now', async () => {
+    expect(redirectedToAuth(await middleware(req('/')))).toBe(true)
+  })
+
+  it('bounces a signed-out visitor off an app route', async () => {
+    const res = await middleware(req('/dashboard'))
+    expect(redirectedToAuth(res)).toBe(true)
+    expect(new URL(res.headers.get('location')!).searchParams.get('next')).toBe('/dashboard')
+  })
+})
+
+/**
+ * The installable-app shell.
+ *
+ * These are not fetched by a person following a link, so a redirect does not
+ * land anyone on a login page — it fails the install with an opaque error. A browser
+ * requests a manifest WITHOUT credentials unless it is marked use-credentials, and
+ * /sw.js is fetched by the worker registration, which refuses an HTML response on
+ * MIME type and reports only that registration failed.
+ */
+const PWA_SHELL = ['/manifest.webmanifest', '/portal/manifest.webmanifest', '/sw.js', '/offline']
+
+describe('middleware — the PWA shell answers without a session', () => {
+  for (const path of PWA_SHELL) {
+    it(`serves ${path} to a signed-out visitor`, async () => {
+      expect(redirectedToAuth(await middleware(req(path)))).toBe(false)
+    })
+  }
+
+  it('serves them to a user who has not yet cleared MFA', async () => {
+    // The AAL2 gate redirects to /auth/mfa-verify, which for /sw.js means HTML where
+    // JavaScript was asked for. Nothing in the shell is what AAL2 protects.
+    getUser.mockResolvedValue({ data: { user: { id: 'u1' } } })
+    getAuthenticatorAssuranceLevel.mockResolvedValue({
+      data: { nextLevel: 'aal2', currentLevel: 'aal1' },
+    })
+
+    for (const path of PWA_SHELL) {
+      const res = await middleware(req(path))
+      expect(res.status, path).not.toBe(307)
+    }
+  })
+
+  it('does not route the shell through LP/GP separation', async () => {
+    // An LP-only user asking for /sw.js was redirected to /portal/overview, and a
+    // worker handed HTML fails registration on MIME type — so the LP portal would
+    // never have installed. The shell is the same bytes for everyone; there is no
+    // identity question to ask about it.
+    getUser.mockResolvedValue({ data: { user: { id: 'lp1' } } })
+    from.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () =>
+            table === 'lp_accounts' ? { data: { status: 'active' } } : { data: null },
+        }),
+      }),
+    }))
+
+    for (const path of PWA_SHELL) {
+      const res = await middleware(req(path))
+      expect(res.status, path).not.toBe(307)
+    }
+    // The same user outside the GP app still gets sent to their portal by the proxy.
+    const res = await middleware(req('/onboarding'))
+    expect(new URL(res.headers.get('location')!).pathname).toBe('/portal/overview')
+  })
+
+  it('leaves GP app pages to app/(app)/layout.tsx, without reading memberships here', async () => {
+    // The layout resolves membership anyway and sends an active LP to their portal
+    // (nonMemberDestination); asking here too cost every GP navigation two queries.
+    getUser.mockResolvedValue({ data: { user: { id: 'lp1' } } })
+    from.mockClear()
+    const res = await middleware(req('/dashboard'))
+    expect(res.status).not.toBe(307)
+    expect(from).not.toHaveBeenCalledWith('fund_members')
+    expect(from).not.toHaveBeenCalledWith('lp_accounts')
+  })
+
+  it('does not exempt the rest of /portal', async () => {
+    // The portal manifest is an exact path, not a /portal prefix. If it were a
+    // prefix, every portal page would answer to anyone.
+    expect(redirectedToAuth(await middleware(req('/portal/overview')))).toBe(true)
+    expect(redirectedToAuth(await middleware(req('/portal/manifest.webmanifest/x')))).toBe(true)
+  })
+
+  it('still gates a real app route for that same user', async () => {
+    // Guards the exemption above from having widened past the shell itself.
+    getUser.mockResolvedValue({ data: { user: { id: 'u1' } } })
+    getAuthenticatorAssuranceLevel.mockResolvedValue({
+      data: { nextLevel: 'aal2', currentLevel: 'aal1' },
+    })
+
+    const res = await middleware(req('/dashboard'))
+    expect(new URL(res.headers.get('location')!).pathname).toBe('/auth/mfa-verify')
+  })
+})
+
+/**
+ * Where a signed-in member of the fund actually begins.
+ *
+ * `/` is the post-login destination — both auth callbacks default `next` to it — and since the
+ * marketing page moved to www.hemrock.com it has no page of its own: a GP with a session
+ * belongs on /start, not on a redirect chain through app/page.tsx.
+ *
+ * The redirect lives here rather than in the auth routes because those are not the only way in:
+ * a bookmark, the PWA start_url and the browser's own address bar all arrive at `/` with a
+ * session already set.
+ */
+describe('middleware — a signed-in GP lands on /start', () => {
+  /** fund_members answers `member`, lp_accounts answers `lp`; anything else is empty. */
+  const identity = (member: boolean, lp: string | null) =>
+    from.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => {
+            if (table === 'fund_members') return { data: member ? { fund_id: 'f1' } : null }
+            if (table === 'lp_accounts') return { data: lp ? { status: lp } : null }
+            return { data: null }
+          },
+        }),
+      }),
+    }))
+
+  const location = (res: Response) => new URL(res.headers.get('location')!).pathname
+
+  it('sends a GP asking for / to /start', async () => {
+    getUser.mockResolvedValue({ data: { user: { id: 'gp1' } } })
+    identity(true, null)
+    const res = await middleware(req('/'))
+    expect(res.status).toBe(307)
+    expect(location(res)).toBe('/start')
+  })
+
+  it('sends a signed-out visitor to /auth, not /start', async () => {
+    // The redirect keys on the session: no session, no membership lookup, and the ordinary
+    // signed-out bounce applies, carrying `/` as the place to resume.
+    const res = await middleware(req('/'))
+    expect(res.status).toBe(307)
+    expect(location(res)).toBe('/auth')
+  })
+
+  it('does not redirect /start itself', async () => {
+    // A landing page that bounces to itself is an infinite loop, not a landing page.
+    getUser.mockResolvedValue({ data: { user: { id: 'gp1' } } })
+    identity(true, null)
+    const res = await middleware(req('/start'))
+    expect(res.status).not.toBe(307)
+  })
+
+  it('sends an LP-only user on / to their portal, never to /start', async () => {
+    // LPs are not members of the fund and /start is a GP surface. Their own routing is the
+    // LP/GP split, which owns /portal — this block must not reach past GPs.
+    getUser.mockResolvedValue({ data: { user: { id: 'lp1' } } })
+    identity(false, 'active')
+    expect(location(await middleware(req('/')))).toBe('/portal/overview')
+  })
+
+  it('sends a GP bounced off the portal to /start, not through / a second time', async () => {
+    // The portal split used to fall back to '/', which now redirects again. One hop, not two.
+    getUser.mockResolvedValue({ data: { user: { id: 'gp1' } } })
+    identity(true, null)
+    expect(location(await middleware(req('/portal/overview')))).toBe('/start')
+  })
+})
