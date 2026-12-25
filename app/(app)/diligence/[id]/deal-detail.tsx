@@ -17,6 +17,7 @@ import { SchemaViewer } from '@/components/diligence/schema-viewer'
 import { AffinityPanel } from '@/components/diligence/affinity-panel'
 import { SpecterPanel } from '@/components/diligence/specter-panel'
 import { EmailIntakeTray } from '@/components/diligence/email-intake-tray'
+import { LegalFlagsPanel } from '@/components/diligence/legal-flags-panel'
 import type { IngestionOutput } from '@/lib/memo-agent/stages/ingest'
 import type { ResearchOutput } from '@/lib/memo-agent/stages/research'
 import { uploadDiligenceDocument } from '@/lib/diligence/upload-document'
@@ -1483,6 +1484,7 @@ function DealRoomTab({ dealId, dealName, documents: allDocuments, setDocuments, 
         <AffinityPanel dealId={dealId} dealName={dealName} onImported={refreshDocuments} />
       </div>
       <SpecterPanel dealId={dealId} dealName={dealName} onSaved={refreshDocuments} />
+      <LegalFlagsPanel dealId={dealId} />
 
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-sm font-medium text-muted-foreground">Documents</span>

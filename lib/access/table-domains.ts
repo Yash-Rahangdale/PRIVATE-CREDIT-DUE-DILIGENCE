@@ -139,6 +139,7 @@ export const TABLE_RULES: Record<string, TableRule> = {
   // ---- Diligence ---------------------------------------------------------------------------
   diligence_deals: { scope: 'fund', domain: 'diligence' },
   diligence_documents: { scope: 'fund', domain: 'diligence' },
+  diligence_legal_flags: { scope: 'fund', domain: 'diligence' },
   diligence_notes: { scope: 'fund', domain: 'diligence' },
   diligence_memo_drafts: { scope: 'fund', domain: 'diligence' },
   diligence_agent_sessions: { scope: 'fund', domain: 'diligence' },

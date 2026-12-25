@@ -472,6 +472,7 @@ export const ROUTE_DOMAINS: Record<string, RouteAccess> = {
   'api/emails/[id]/accept-to-diligence': { domain: 'diligence' },
   'api/diligence': { domain: 'diligence' },
   'api/diligence/[id]': { domain: 'diligence' },
+  'api/diligence/[id]/legal-flags': { domain: 'diligence' },
   'api/diligence/[id]/affinity': { domain: 'diligence' },
   'api/diligence/[id]/agent/checklist-assessment': { domain: 'diligence' },
   'api/diligence/[id]/agent/draft': { domain: 'diligence' },
