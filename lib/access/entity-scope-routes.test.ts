@@ -110,7 +110,7 @@ describe('entity scope on API routes', () => {
   const unscoped = routes()
     .filter(f => handlers(readFileSync(f, 'utf8')).some(h =>
       (tables.some(t => new RegExp(`from\\(\\s*['"]${t}['"]`).test(h)) || readsFundWide(h)) && !SCOPED.test(h)))
-    .map(f => f.replace(/^app\//, '').replace(/\/route\.ts$/, ''))
+    .map(f => f.replaceAll('\\', '/').replace(/^app\//, '').replace(/\/route\.ts$/, ''))
     .filter(key => !GATED.some(g => g.test(key)))
 
   it('scopes every route that reads entity data, or lists why not', () => {
