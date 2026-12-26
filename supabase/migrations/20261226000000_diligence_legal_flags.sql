@@ -25,3 +25,6 @@ create policy "diligence_legal_flags write" on public.diligence_legal_flags for 
 create policy "Only the caller's entities" on public.diligence_legal_flags as restrictive for all to authenticated
   using (fund_id = any((select public.unscoped_fund_ids())::uuid[]) or deal_id = any((select public.diligence_ids_readable())::uuid[]))
   with check (fund_id = any((select public.unscoped_fund_ids())::uuid[]) or deal_id = any((select public.diligence_ids_readable())::uuid[]));
+
+grant select, insert, update, delete on public.diligence_legal_flags to authenticated;
+grant all on public.diligence_legal_flags to service_role;
